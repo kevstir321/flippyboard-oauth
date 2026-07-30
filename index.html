@@ -18,11 +18,47 @@
   </main>
   <script>
     (() => {
+      const fail = (message) => {
+        document.querySelector(".spinner").hidden = true;
+        document.getElementById("message").textContent = message;
+      };
+      const decodeCallback = (state) => {
+        const parts = String(state || "").split(".");
+        if (parts.length !== 3 || parts[0] !== "fb1") throw new Error("This connection request is not valid.");
+        const encoded = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+        const callback = new URL(atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=")));
+        const host = callback.hostname.toLowerCase().replace(/\.$/, "");
+        const octets = host.split(".").map(Number);
+        const privateIPv4 = octets.length === 4 && octets.every((value) => Number.isInteger(value) && value >= 0 && value <= 255) && (
+          octets[0] === 10 ||
+          (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+          (octets[0] === 192 && octets[1] === 168) ||
+          (octets[0] === 169 && octets[1] === 254) ||
+          octets[0] === 127
+        );
+        const localHostname = host === "localhost" || host.endsWith(".local") || /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(host);
+        if (!["http:", "https:"].includes(callback.protocol) || (!privateIPv4 && !localHostname)) {
+          throw new Error("FlippyBoard did not provide a safe local return address.");
+        }
+        if (callback.pathname !== "/oauth/google/callback" || callback.search || callback.hash || callback.username || callback.password) {
+          throw new Error("The FlippyBoard return address is not valid.");
+        }
+        return callback;
+      };
+
       const allowed = new Set(["code", "state", "scope", "error", "error_description"]);
       const inbound = new URLSearchParams(window.location.search);
       const outbound = new URLSearchParams();
       for (const [key, value] of inbound) if (allowed.has(key)) outbound.append(key, value);
-      const target = `http://10.0.0.31:5000/oauth/google/callback?${outbound}`;
+      let callback;
+      try {
+        callback = decodeCallback(inbound.get("state"));
+      } catch (error) {
+        fail(error.message);
+        return;
+      }
+      callback.search = outbound.toString();
+      const target = callback.toString();
       const link = document.getElementById("return-link");
       link.href = target;
       link.hidden = false;
